@@ -1,0 +1,18 @@
+riceguard.db
+.env
+__pycache__/
+.pytest_cache/
+*.pyc
+backend/uploads/*
+!backend/uploads/.gitkeep
+ml/models/*.keras
+ml/models/*.h5
+.venv/
+certs/
+venv/
+api.log
+android/build/
+
+# Training dataset (large, not part of the app source)
+Dataset/
+preprocessedDataset/

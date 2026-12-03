@@ -1,0 +1,31 @@
+from backend.models.entities import (
+    Alert,
+    Detection,
+    Device,
+    Disease,
+    Image,
+    Insect,
+    MlPrediction,
+    Recommendation,
+    Sensor,
+    SensorReading,
+    SystemLog,
+    Treatment,
+    User,
+)
+
+__all__ = [
+    "Alert",
+    "Detection",
+    "Device",
+    "Disease",
+    "Image",
+    "Insect",
+    "MlPrediction",
+    "Recommendation",
+    "Sensor",
+    "SensorReading",
+    "SystemLog",
+    "Treatment",
+    "User",
+]

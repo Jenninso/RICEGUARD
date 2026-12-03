@@ -1,0 +1,2 @@
+-- Knowledge seed is applied in Python (backend/services/seed.py)
+-- so passwords are hashed. Do not store production passwords in SQL.

@@ -1,0 +1,2 @@
+# Optional ML training extras
+tensorflow==2.18.0

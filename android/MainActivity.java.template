@@ -1,0 +1,301 @@
+package com.riceguard.ai;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.io.File;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
+public class MainActivity extends Activity {
+    // Written at build time by android/build_apk.py
+    static final String BASE_URL = "@@BASE_URL@@";
+
+    private static final int REQ_CAMERA = 100;
+    private static final int REQ_FILE = 101;
+
+    private WebView webView;
+    private View errorView;
+    private TextView errorText;
+    private ValueCallback<Uri[]> filePathCallback;
+    private Uri cameraImageUri;
+    private PermissionRequest pendingWebPermission;
+    private boolean pageFailed = false;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        FrameLayout root = new FrameLayout(this);
+        webView = new WebView(this);
+        root.addView(webView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout err = new LinearLayout(this);
+        err.setOrientation(LinearLayout.VERTICAL);
+        err.setGravity(Gravity.CENTER);
+        err.setBackgroundColor(Color.WHITE);
+        err.setPadding(48, 48, 48, 48);
+        errorText = new TextView(this);
+        errorText.setTextSize(16);
+        errorText.setTextColor(Color.DKGRAY);
+        errorText.setGravity(Gravity.CENTER);
+        err.addView(errorText);
+        Button retry = new Button(this);
+        retry.setText("Retry");
+        retry.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                pageFailed = false;
+                errorView.setVisibility(View.GONE);
+                webView.loadUrl(BASE_URL);
+            }
+        });
+        err.addView(retry);
+        errorView = err;
+        errorView.setVisibility(View.GONE);
+        root.addView(errorView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(root);
+
+        WebSettings s = webView.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowContentAccess(true);
+        s.setAllowFileAccess(false);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setLoadWithOverviewMode(true);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri u = request.getUrl();
+                String host = Uri.parse(BASE_URL).getHost();
+                if (host != null && host.equalsIgnoreCase(u.getHost())) {
+                    return false;
+                }
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, u));
+                } catch (Exception ignored) { }
+                return true;
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame()) {
+                    showError("Cannot reach RiceGuard AI at\n" + BASE_URL
+                            + "\n\n" + error.getDescription()
+                            + "\n\nCheck that the laptop is on and on the same Wi-Fi, and that the RiceGuard CA certificate is installed.");
+                }
+            }
+
+            @Override
+            public void onReceivedSslError(WebView view, android.webkit.SslErrorHandler handler,
+                                           android.net.http.SslError error) {
+                handler.cancel();
+                showError("Certificate not trusted.\n\nInstall riceguard-ca.crt on this phone:\nSettings > Security > Encryption & credentials > Install a certificate > CA certificate.");
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                if (!pageFailed) {
+                    errorView.setVisibility(View.GONE);
+                }
+            }
+        });
+
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                runOnUiThread(new Runnable() {
+                    @Override public void run() { handleWebPermission(request); }
+                });
+            }
+
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
+                                             FileChooserParams params) {
+                return openFileChooser(callback, params);
+            }
+        });
+
+        if (Build.VERSION.SDK_INT >= 23 && !hasCamera()) {
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
+        }
+
+        if (savedInstanceState != null) {
+            webView.restoreState(savedInstanceState);
+        } else {
+            webView.loadUrl(BASE_URL);
+        }
+    }
+
+    private boolean hasCamera() {
+        return Build.VERSION.SDK_INT < 23
+                || checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void showError(String message) {
+        pageFailed = true;
+        errorText.setText(message);
+        errorView.setVisibility(View.VISIBLE);
+    }
+
+    private void handleWebPermission(PermissionRequest request) {
+        boolean wantsCamera = false;
+        for (String r : request.getResources()) {
+            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) wantsCamera = true;
+        }
+        if (!wantsCamera) {
+            request.deny();
+            return;
+        }
+        if (hasCamera()) {
+            request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+        } else if (Build.VERSION.SDK_INT >= 23) {
+            pendingWebPermission = request;
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
+        } else {
+            request.deny();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        if (code == REQ_CAMERA && pendingWebPermission != null) {
+            PermissionRequest req = pendingWebPermission;
+            pendingWebPermission = null;
+            if (hasCamera()) {
+                req.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+            } else {
+                req.deny();
+            }
+        }
+    }
+
+    private boolean openFileChooser(ValueCallback<Uri[]> callback, WebChromeClient.FileChooserParams params) {
+        if (filePathCallback != null) {
+            filePathCallback.onReceiveValue(null);
+        }
+        filePathCallback = callback;
+
+        Intent content = new Intent(Intent.ACTION_GET_CONTENT);
+        content.addCategory(Intent.CATEGORY_OPENABLE);
+        content.setType("image/*");
+        if (params != null && params.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) {
+            content.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        }
+
+        Intent[] extra = new Intent[0];
+        if (hasCamera()) {
+            try {
+                cameraImageUri = createCameraUri();
+                Intent cam = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                if (cameraImageUri != null && cam.resolveActivity(getPackageManager()) != null) {
+                    cam.putExtra(MediaStore.EXTRA_OUTPUT, cameraImageUri);
+                    extra = new Intent[]{cam};
+                }
+            } catch (Exception ignored) { }
+        }
+
+        Intent chooser = new Intent(Intent.ACTION_CHOOSER);
+        chooser.putExtra(Intent.EXTRA_INTENT, content);
+        chooser.putExtra(Intent.EXTRA_TITLE, "Select or capture a rice leaf photo");
+        if (extra.length > 0) {
+            chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, extra);
+        }
+        try {
+            startActivityForResult(chooser, REQ_FILE);
+        } catch (Exception e) {
+            filePathCallback = null;
+            callback.onReceiveValue(null);
+            return false;
+        }
+        return true;
+    }
+
+    // MediaStore entry (scoped-storage safe) so the camera app can write to a content:// Uri.
+    private Uri createCameraUri() {
+        android.content.ContentValues v = new android.content.ContentValues();
+        v.put(MediaStore.Images.Media.DISPLAY_NAME, "riceguard_" + System.currentTimeMillis() + ".jpg");
+        v.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+        if (Build.VERSION.SDK_INT >= 29) {
+            v.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/RiceGuard");
+        }
+        try {
+            return getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_FILE || filePathCallback == null) return;
+        Uri[] result = null;
+        if (resultCode == RESULT_OK) {
+            if (data != null && data.getClipData() != null) {
+                int n = data.getClipData().getItemCount();
+                result = new Uri[n];
+                for (int i = 0; i < n; i++) result[i] = data.getClipData().getItemAt(i).getUri();
+            } else if (data != null && data.getData() != null) {
+                result = new Uri[]{data.getData()};
+            } else if (cameraImageUri != null) {
+                result = new Uri[]{cameraImageUri};
+            }
+        }
+        if (result == null && cameraImageUri != null) {
+            try { getContentResolver().delete(cameraImageUri, null, null); } catch (Exception ignored) { }
+        }
+        filePathCallback.onReceiveValue(result);
+        filePathCallback = null;
+        cameraImageUri = null;
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        webView.saveState(outState);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (webView.canGoBack()) {
+            webView.goBack();
+        } else {
+            finish();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (webView != null) webView.destroy();
+        super.onDestroy();
+    }
+}
